@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Button, Table, Radio, Select, Progress, Breadcrumb, Space, Typography, message, Modal, Tabs, Input } from 'antd'
-import { FolderOpenOutlined, FolderOutlined, HomeOutlined, FileTextOutlined, CloseOutlined, DeleteOutlined, ExclamationCircleOutlined, FileExcelOutlined } from '@ant-design/icons'
+import { FolderOpenOutlined, FolderOutlined, HomeOutlined, FileTextOutlined, DeleteOutlined, ExclamationCircleOutlined, FileExcelOutlined, ArrowLeftOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { FileNode, ScanResult, ProgressInfo, FileType } from './types'
 import { formatSize, formatNumber } from './utils/formatSize'
@@ -80,10 +80,38 @@ function App() {
     totalRows?: number
   } | null>(null)
   const [spreadsheetLoading, setSpreadsheetLoading] = useState(false)
+  const [spreadsheetSearchText, setSpreadsheetSearchText] = useState('')
   const [activeSheet, setActiveSheet] = useState<string>('')
   const [deleteModalVisible, setDeleteModalVisible] = useState(false)
   const [deletingItem, setDeletingItem] = useState<FileNode | null>(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
+  
+  // 本地缓存：保存每个目录的扫描结果，避免返回时重新扫描
+  const [scanCache, setScanCache] = useState<Map<string, ScanResult>>(new Map())
+  
+  // 页面栈：管理视图导航（'list' | 'textViewer' | 'spreadsheetViewer'）
+  const [pageStack, setPageStack] = useState<string[]>(['list'])
+  
+  // 当前页面
+  const currentPage = pageStack[pageStack.length - 1]
+  
+  // 页面导航函数
+  const navigateTo = useCallback((page: string) => {
+    setPageStack(prev => [...prev, page])
+  }, [])
+  
+  const navigateBack = useCallback(() => {
+    if (pageStack.length <= 1) return
+    
+    const newStack = pageStack.slice(0, -1)
+    setPageStack(newStack)
+    
+    // 恢复列表页时，确保 currentPath 正确
+    const prevPage = newStack[newStack.length - 1]
+    if (prevPage === 'list' && scanResult) {
+      // 保持在当前目录
+    }
+  }, [pageStack])
 
   const currentNodes = useMemo(() => {
     if (!scanResult) return []
@@ -111,6 +139,17 @@ function App() {
     return nodes
   }, [currentNodes, sizeFilter, searchText, sortField, sortOrder])
 
+  // 表格数据过滤（模糊搜索任意列）
+  const filteredSpreadsheetData = useMemo(() => {
+    if (!spreadsheetContent || !spreadsheetSearchText) {
+      return spreadsheetContent?.data.rows || []
+    }
+    const searchLower = spreadsheetSearchText.toLowerCase()
+    return spreadsheetContent.data.rows.filter(row =>
+      row.some(cell => String(cell).toLowerCase().includes(searchLower))
+    )
+  }, [spreadsheetContent, spreadsheetSearchText])
+
   const handleSelectDirectory = async () => {
     try {
       const dirPath = await window.electronAPI.selectDirectory()
@@ -124,12 +163,22 @@ function App() {
     }
   }
 
-  const scanDirectory = async (dirPath: string) => {
+  const scanDirectory = async (dirPath: string, useCache: boolean = true) => {
+    // 尝试从本地缓存获取
+    if (useCache && scanCache.has(dirPath)) {
+      const cached = scanCache.get(dirPath)
+      if (cached) {
+        setScanResult(cached)
+        return
+      }
+    }
     setIsScanning(true)
     setProgress({ scanned: 0, currentPath: dirPath, isComplete: false })
     try {
       const result = await window.electronAPI.scanDirectory(dirPath)
       setScanResult(result)
+      // 保存到本地缓存
+      setScanCache(prev => new Map(prev).set(dirPath, result))
     } catch (error) {
       message.error('扫描目录失败')
     } finally {
@@ -138,12 +187,22 @@ function App() {
     }
   }
 
-  const scanDirectoryFull = async (dirPath: string) => {
+  const scanDirectoryFull = async (dirPath: string, useCache: boolean = true) => {
+    // 尝试从本地缓存获取
+    if (useCache && scanCache.has(dirPath)) {
+      const cached = scanCache.get(dirPath)
+      if (cached) {
+        setScanResult(cached)
+        return
+      }
+    }
     setIsScanning(true)
     setProgress({ scanned: 0, currentPath: dirPath, isComplete: false })
     try {
       const result = await window.electronAPI.scanDirectoryFull(dirPath)
       setScanResult(result)
+      // 保存到本地缓存
+      setScanCache(prev => new Map(prev).set(dirPath, result))
     } catch (error) {
       message.error('扫描目录失败')
     } finally {
@@ -211,6 +270,7 @@ function App() {
             truncated: result.truncated,
             totalRows: result.totalRows
           })
+          navigateTo('spreadsheetViewer')
           if (result.truncated) {
             message.warning(`文件较大，仅显示前 ${result.totalRows} 行中的 10000 行`)
           }
@@ -235,6 +295,7 @@ function App() {
           const isJson = node.extension?.toLowerCase() === '.json'
           const { formatted, isJson: validJson } = isJson ? formatJsonContent(result.content) : { formatted: result.content, isJson: false }
           setViewerContent({ name: node.name, content: formatted, isJson: validJson })
+          navigateTo('textViewer')
         } else {
           message.error(result.error || '读取文件失败')
           setViewerContent(null)
@@ -246,13 +307,15 @@ function App() {
         setViewerLoading(false)
       }
     }
-  }, [closeContextMenu])
+  }, [closeContextMenu, navigateTo])
 
   const closeSpreadsheetViewer = useCallback(() => {
     setSpreadsheetContent(null)
     setSpreadsheetLoading(false)
     setActiveSheet('')
-  }, [])
+    setSpreadsheetSearchText('')
+    navigateBack()
+  }, [navigateBack])
 
   const handleSheetChange = useCallback(async (sheetName: string) => {
     if (!spreadsheetContent) return
@@ -356,7 +419,8 @@ function App() {
   const closeViewer = useCallback(() => {
     setViewerContent(null)
     setViewerLoading(false)
-  }, [])
+    navigateBack()
+  }, [navigateBack])
 
   const handleTableRow = (record: FileNode) => ({
     onContextMenu: (e: React.MouseEvent) => handleContextMenu(e, record),
@@ -442,60 +506,64 @@ function App() {
         )}
       </div>
 
-      <div className="toolbar">
-        <div className="toolbar-group">
-          <span className="toolbar-label">排序:</span>
-          <Radio.Group value={sortField} onChange={(e) => setSortField(e.target.value)} optionType="button" buttonStyle="solid" size="small">
-            <Radio.Button value="name">名称</Radio.Button>
-            <Radio.Button value="size">大小</Radio.Button>
-          </Radio.Group>
-          <Radio.Group value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} size="small">
-            <Radio.Button value="ascend">↑ 升序</Radio.Button>
-            <Radio.Button value="descend">↓ 降序</Radio.Button>
-          </Radio.Group>
-        </div>
-        <div className="toolbar-group">
-          <span className="toolbar-label">过滤:</span>
-          <Select value={sizeFilter} onChange={setSizeFilter} style={{ width: 120 }} options={SIZE_FILTERS} size="small" />
-        </div>
-        <div className="toolbar-group" style={{ marginLeft: 'auto' }}>
-          <span className="toolbar-label">搜索:</span>
-          <Input.Search 
-            placeholder="搜索文件名..." 
-            style={{ width: 200 }} 
-            allowClear 
-            value={searchText}
-            onSearch={setSearchText} 
-            onChange={(e) => setSearchText(e.target.value)} 
-            size="small" 
-          />
-        </div>
-      </div>
-
-      <div className="file-table-container">
-        {displayNodes.length > 0 ? (
-          <Table
-            columns={columns}
-            dataSource={displayNodes}
-            rowKey="path"
-            onRow={handleTableRow}
-            onChange={handleTableChange}
-            pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (total) => `共 ${formatNumber(total)} 项` }}
-            size="middle"
-          />
-        ) : (
-          <div className="empty-container">
-            <FolderOutlined className="empty-icon" />
-            <div className="empty-text">{currentPath ? '该目录下没有文件' : '请选择文件夹开始扫描'}</div>
+      {currentPage === 'list' && (
+        <>
+          <div className="toolbar">
+            <div className="toolbar-group">
+              <span className="toolbar-label">排序:</span>
+              <Radio.Group value={sortField} onChange={(e) => setSortField(e.target.value)} optionType="button" buttonStyle="solid" size="small">
+                <Radio.Button value="name">名称</Radio.Button>
+                <Radio.Button value="size">大小</Radio.Button>
+              </Radio.Group>
+              <Radio.Group value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} size="small">
+                <Radio.Button value="ascend">↑ 升序</Radio.Button>
+                <Radio.Button value="descend">↓ 降序</Radio.Button>
+              </Radio.Group>
+            </div>
+            <div className="toolbar-group">
+              <span className="toolbar-label">过滤:</span>
+              <Select value={sizeFilter} onChange={setSizeFilter} style={{ width: 120 }} options={SIZE_FILTERS} size="small" />
+            </div>
+            <div className="toolbar-group" style={{ marginLeft: 'auto' }}>
+              <span className="toolbar-label">搜索:</span>
+              <Input.Search 
+                placeholder="搜索文件名..." 
+                style={{ width: 200 }} 
+                allowClear 
+                value={searchText}
+                onSearch={setSearchText} 
+                onChange={(e) => setSearchText(e.target.value)} 
+                size="small" 
+              />
+            </div>
           </div>
-        )}
-      </div>
 
-      {scanResult && (
-        <div className="status-bar">
-          <span>总计: {formatNumber(scanResult.totalFiles)} 个文件, {formatNumber(scanResult.totalFolders)} 个文件夹</span>
-          <span>总大小: {formatSize(scanResult.totalSize)}</span>
-        </div>
+          <div className="file-table-container">
+            {displayNodes.length > 0 ? (
+              <Table
+                columns={columns}
+                dataSource={displayNodes}
+                rowKey="path"
+                onRow={handleTableRow}
+                onChange={handleTableChange}
+                pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (total) => `共 ${formatNumber(total)} 项` }}
+                size="middle"
+              />
+            ) : (
+              <div className="empty-container">
+                <FolderOutlined className="empty-icon" />
+                <div className="empty-text">{currentPath ? '该目录下没有文件' : '请选择文件夹开始扫描'}</div>
+              </div>
+            )}
+          </div>
+
+          {scanResult && (
+            <div className="status-bar">
+              <span>总计: {formatNumber(scanResult.totalFiles)} 个文件, {formatNumber(scanResult.totalFolders)} 个文件夹</span>
+              <span>总大小: {formatSize(scanResult.totalSize)}</span>
+            </div>
+          )}
+        </>
       )}
 
       {isScanning && progress && (
@@ -527,76 +595,101 @@ function App() {
         </div>
       )}
 
-      {viewerContent && (
-        <div className="viewer-modal-overlay" onClick={closeViewer}>
-          <div className="viewer-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="viewer-header">
-              <div className="viewer-title"><FileTextOutlined /> {viewerContent.name}</div>
-              <button className="viewer-close" onClick={closeViewer}><CloseOutlined /></button>
-            </div>
-            <div className="viewer-content">
-              {viewerLoading ? <div className="viewer-error">加载中...</div> : <pre className="viewer-code">{viewerContent.content}</pre>}
-            </div>
+      {currentPage === 'textViewer' && viewerContent && (
+        <div className="viewer-page">
+          <div className="viewer-header">
+            <Button 
+              type="text" 
+              icon={<ArrowLeftOutlined />} 
+              onClick={closeViewer}
+              style={{ marginRight: 8 }}
+            >
+              返回
+            </Button>
+            <div className="viewer-title"><FileTextOutlined /> {viewerContent.name}</div>
+          </div>
+          <div className="viewer-content viewer-page-content">
+            {viewerLoading ? <div className="viewer-error">加载中...</div> : <pre className="viewer-code">{viewerContent.content}</pre>}
           </div>
         </div>
       )}
 
-      {spreadsheetContent && (
-        <div className="viewer-modal-overlay" onClick={closeSpreadsheetViewer}>
-          <div className="viewer-modal spreadsheet-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="viewer-header">
-              <div className="viewer-title"><FileExcelOutlined /> {spreadsheetContent.name}</div>
-              <button className="viewer-close" onClick={closeSpreadsheetViewer}><CloseOutlined /></button>
-            </div>
-            <div className="viewer-content spreadsheet-content">
-              {spreadsheetLoading ? (
-                <div className="viewer-loading">加载中...</div>
-              ) : (
-                <>
-                  {spreadsheetContent.sheetNames && spreadsheetContent.sheetNames.length > 1 && (
-                    <Tabs 
-                      activeKey={activeSheet} 
-                      onChange={handleSheetChange}
-                      items={spreadsheetContent.sheetNames.map(name => ({
-                        key: name,
-                        label: name
-                      }))}
-                    />
-                  )}
-                  <div className="spreadsheet-info">
-                    {spreadsheetContent.currentSheet && spreadsheetContent.sheetNames && spreadsheetContent.sheetNames.length > 1 && (
-                      <span style={{ marginRight: 16 }}>当前页签: {spreadsheetContent.currentSheet}</span>
-                    )}
-                    {spreadsheetContent.totalRows !== undefined && (
-                      <span>共 {spreadsheetContent.totalRows} 行 × {spreadsheetContent.data.headers.length} 列</span>
-                    )}
-                    {spreadsheetContent.truncated && (
-                      <span className="truncated-warning">（仅显示前 10000 行）</span>
-                    )}
-                  </div>
-                  <Table
-                    dataSource={spreadsheetContent.data.rows.map((row, idx) => {
-                      const rowData: Record<string, string> = { key: String(idx) }
-                      row.forEach((cell, cellIdx) => {
-                        rowData[String(cellIdx)] = cell
-                      })
-                      return rowData
-                    })}
-                    columns={spreadsheetContent.data.headers.map((header, idx) => ({
-                      title: header || `列${idx + 1}`,
-                      dataIndex: String(idx),
-                      key: String(idx),
-                      ellipsis: true,
-                      width: 150
+      {currentPage === 'spreadsheetViewer' && spreadsheetContent && (
+        <div className="viewer-page">
+          <div className="viewer-header">
+            <Button 
+              type="text" 
+              icon={<ArrowLeftOutlined />} 
+              onClick={closeSpreadsheetViewer}
+              style={{ marginRight: 8 }}
+            >
+              返回
+            </Button>
+            <div className="viewer-title"><FileExcelOutlined /> {spreadsheetContent.name}</div>
+          </div>
+          <div className="viewer-content viewer-page-content spreadsheet-page-content">
+            {spreadsheetLoading ? (
+              <div className="viewer-loading">加载中...</div>
+            ) : (
+              <>
+                {spreadsheetContent.sheetNames && spreadsheetContent.sheetNames.length > 1 && (
+                  <Tabs 
+                    activeKey={activeSheet} 
+                    onChange={handleSheetChange}
+                    items={spreadsheetContent.sheetNames.map(name => ({
+                      key: name,
+                      label: name
                     }))}
-                    scroll={{ x: 'max-content', y: 500 }}
-                    size="small"
-                    pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (total) => `共 ${total} 行` }}
-                    bordered
                   />
-                </>
-              )}
-            </div>
+                )}
+                <div className="spreadsheet-info">
+                  {spreadsheetContent.currentSheet && spreadsheetContent.sheetNames && spreadsheetContent.sheetNames.length > 1 && (
+                    <span style={{ marginRight: 16 }}>当前页签: {spreadsheetContent.currentSheet}</span>
+                  )}
+                  {spreadsheetContent.totalRows !== undefined && (
+                    <span>共 {spreadsheetContent.totalRows} 行 × {spreadsheetContent.data.headers.length} 列</span>
+                  )}
+                  {spreadsheetContent.truncated && (
+                    <span className="truncated-warning">（仅显示前 10000 行）</span>
+                  )}
+                </div>
+                <div className="spreadsheet-search">
+                  <Input
+                    placeholder="搜索任意列..."
+                    allowClear
+                    value={spreadsheetSearchText}
+                    onChange={(e) => setSpreadsheetSearchText(e.target.value)}
+                    style={{ width: 250 }}
+                    size="small"
+                  />
+                  {spreadsheetSearchText && (
+                    <span className="spreadsheet-search-result">
+                      找到 {filteredSpreadsheetData.length} 行
+                    </span>
+                  )}
+                </div>
+                <Table
+                  dataSource={filteredSpreadsheetData.map((row, idx) => {
+                    const rowData: Record<string, string> = { key: String(idx) }
+                    row.forEach((cell, cellIdx) => {
+                      rowData[String(cellIdx)] = cell
+                    })
+                    return rowData
+                  })}
+                  columns={spreadsheetContent.data.headers.map((header, idx) => ({
+                    title: header || `列${idx + 1}`,
+                    dataIndex: String(idx),
+                    key: String(idx),
+                    ellipsis: true,
+                    width: 150
+                  }))}
+                  scroll={{ x: 'max-content', y: 'calc(100vh - 280px)' }}
+                  size="small"
+                  pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (total) => `共 ${total} 行` }}
+                  bordered
+                />
+              </>
+            )}
           </div>
         </div>
       )}

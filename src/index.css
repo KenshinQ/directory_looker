@@ -299,6 +299,53 @@ body {
   font-size: 14px;
 }
 
+/* Page-based viewer */
+.viewer-page {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #fff;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.viewer-page .viewer-header {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  background: #fff;
+}
+
+.viewer-page .viewer-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: #333;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.viewer-page-content {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 20px;
+}
+
+.spreadsheet-page-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.spreadsheet-page-content .ant-table {
+  flex: 1;
+}
+
 /* Spreadsheet Viewer */
 .spreadsheet-modal {
   width: 90vw;
@@ -315,10 +362,22 @@ body {
 .spreadsheet-info {
   font-size: 13px;
   color: #666;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.spreadsheet-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.spreadsheet-search-result {
+  font-size: 13px;
+  color: #1890ff;
 }
 
 .truncated-warning {
