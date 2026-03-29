@@ -60,6 +60,14 @@ export interface SpreadsheetResult {
   error?: string
 }
 
+export interface ImageResult {
+  success: boolean
+  dataUrl?: string
+  width?: number
+  height?: number
+  error?: string
+}
+
 export interface ElectronAPI {
   selectDirectory: () => Promise<string | null>
   scanDirectory: (dirPath: string) => Promise<ScanResult>
@@ -69,6 +77,7 @@ export interface ElectronAPI {
   forceReadTextFile: (filePath: string) => Promise<ReadFileResult>
   readSpreadsheetFile: (filePath: string) => Promise<SpreadsheetResult>
   readSpreadsheetSheet: (filePath: string, sheetName: string) => Promise<SpreadsheetResult>
+  readImageFile: (filePath: string) => Promise<ImageResult>
   deleteItem: (itemPath: string) => Promise<DeleteResult>
   onScanProgress: (callback: (progress: ProgressInfo) => void) => void
   removeScanProgressListener: () => void

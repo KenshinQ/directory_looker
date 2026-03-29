@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Button, Table, Radio, Select, Progress, Breadcrumb, Space, Typography, message, Modal, Tabs, Input } from 'antd'
-import { FolderOpenOutlined, FolderOutlined, HomeOutlined, FileTextOutlined, DeleteOutlined, ExclamationCircleOutlined, FileExcelOutlined, ArrowLeftOutlined } from '@ant-design/icons'
+import { FolderOpenOutlined, FolderOutlined, HomeOutlined, FileTextOutlined, DeleteOutlined, ExclamationCircleOutlined, FileExcelOutlined, ArrowLeftOutlined, FileImageOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { FileNode, ScanResult, ProgressInfo, FileType } from './types'
 import { formatSize, formatNumber } from './utils/formatSize'
@@ -32,6 +32,8 @@ const TEXT_FILE_EXTENSIONS = [
 
 const SPREADSHEET_EXTENSIONS = ['.xlsx', '.xls', '.csv']
 
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg', '.ico']
+
 // 检测并格式化JSON内容
 const formatJsonContent = (content: string): { formatted: string; isJson: boolean } => {
   try {
@@ -55,6 +57,12 @@ const isSpreadsheetFile = (file: FileNode): boolean => {
   if (file.type !== 'file') return false
   const ext = (file.extension || '').toLowerCase()
   return SPREADSHEET_EXTENSIONS.includes(ext)
+}
+
+const isImageFile = (file: FileNode): boolean => {
+  if (file.type !== 'file') return false
+  const ext = (file.extension || '').toLowerCase()
+  return IMAGE_EXTENSIONS.includes(ext)
 }
 
 function App() {
@@ -82,6 +90,8 @@ function App() {
   const [spreadsheetLoading, setSpreadsheetLoading] = useState(false)
   const [spreadsheetSearchText, setSpreadsheetSearchText] = useState('')
   const [activeSheet, setActiveSheet] = useState<string>('')
+  const [imageContent, setImageContent] = useState<{ name: string; path: string; dataUrl: string; width?: number; height?: number; modifiedAt?: string } | null>(null)
+  const [imageLoading, setImageLoading] = useState(false)
   const [deleteModalVisible, setDeleteModalVisible] = useState(false)
   const [deletingItem, setDeletingItem] = useState<FileNode | null>(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
@@ -306,6 +316,32 @@ function App() {
       } finally {
         setViewerLoading(false)
       }
+    } else if (isImageFile(node)) {
+      // 打开图片文件
+      setImageLoading(true)
+      setImageContent(null)
+      try {
+        const result = await window.electronAPI.readImageFile(node.path)
+        if (result.success && result.dataUrl) {
+          setImageContent({ 
+            name: node.name, 
+            path: node.path, 
+            dataUrl: result.dataUrl,
+            width: result.width,
+            height: result.height,
+            modifiedAt: node.modifiedAt
+          })
+          navigateTo('imageViewer')
+        } else {
+          message.error(result.error || '读取图片失败')
+          setImageContent(null)
+        }
+      } catch (err) {
+        message.error('读取图片失败')
+        setImageContent(null)
+      } finally {
+        setImageLoading(false)
+      }
     }
   }, [closeContextMenu, navigateTo])
 
@@ -441,26 +477,42 @@ function App() {
       dataIndex: 'name',
       key: 'name',
       width: '40%',
-      render: (name: string, record: FileNode) => (
-        <Space>
-          <FileIcon type={record.fileType as FileType} />
-          <Text
-            className={`file-name ${record.type === 'folder' ? 'folder-row' : ''}`}
-            onClick={() => record.type === 'folder' && handleFolderClick(record)}
-            style={{ 
-              cursor: record.type === 'folder' ? 'pointer' : 'default',
-              color: record.type === 'folder' ? undefined : getFileColor(record.fileType as FileType)
-            }}
-          >
-            {name}
-            {record.type === 'folder' && record.childCount !== undefined && (
-              <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>
-                ({record.childCount})
-              </Text>
-            )}
-          </Text>
-        </Space>
-      ),
+      render: (name: string, record: FileNode) => {
+        const handleClick = () => {
+          if (record.type === 'folder') {
+            handleFolderClick(record)
+          } else if (record.type === 'file') {
+            // 文件：根据文件类型打开
+            if (isSpreadsheetFile(record) || isTextFile(record) || isImageFile(record)) {
+              handleOpenFile(record)
+            } else {
+              // 其他文件类型强制以文本打开
+              handleForceOpenFile(record)
+            }
+          }
+        }
+        
+        return (
+          <Space>
+            <FileIcon type={record.fileType as FileType} />
+            <Text
+              className={`file-name ${record.type === 'folder' ? 'folder-row' : ''}`}
+              onClick={handleClick}
+              style={{ 
+                cursor: 'pointer',
+                color: record.type === 'folder' ? undefined : getFileColor(record.fileType as FileType)
+              }}
+            >
+              {name}
+              {record.type === 'folder' && record.childCount !== undefined && (
+                <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>
+                  ({record.childCount})
+                </Text>
+              )}
+            </Text>
+          </Space>
+        )
+      },
     },
     {
       title: '大小',
@@ -689,6 +741,116 @@ function App() {
                   bordered
                 />
               </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {currentPage === 'imageViewer' && imageContent && (
+        <div className="viewer-page">
+          <div className="viewer-header">
+            <Button 
+              type="text" 
+              icon={<ArrowLeftOutlined />} 
+              onClick={() => {
+                setImageContent(null)
+                navigateBack()
+              }}
+              style={{ marginRight: 8 }}
+            >
+              返回
+            </Button>
+            <div className="viewer-title"><FileImageOutlined /> {imageContent.name}</div>
+          </div>
+          <div className="viewer-content viewer-page-content image-page-content">
+            {imageLoading ? (
+              <div className="viewer-loading">加载中...</div>
+            ) : (
+              <div style={{ display: 'flex', width: '100%', height: '100%', gap: 16 }}>
+                {/* 左侧：图片显示区域 */}
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f5f5f5', borderRadius: 4, position: 'relative', overflow: 'auto' }}>
+                  <div className="image-container" style={{ position: 'relative', display: 'inline-block', padding: 8 }}>
+                    {/* 虚线外边框 */}
+                    <div style={{ 
+                      position: 'absolute', 
+                      top: 8, 
+                      left: 8, 
+                      right: 8, 
+                      bottom: 8, 
+                      border: '2px dashed #1890ff',
+                      pointerEvents: 'none',
+                      zIndex: 1
+                    }}></div>
+                    <img 
+                      src={imageContent.dataUrl} 
+                      alt={imageContent.name} 
+                      style={{ 
+                        maxWidth: '100%', 
+                        maxHeight: 'calc(100vh - 180px)', 
+                        objectFit: 'contain',
+                        display: 'block',
+                        position: 'relative',
+                        zIndex: 0
+                      }} 
+                    />
+                    {/* 长宽线框 */}
+                    {imageContent.width && imageContent.height && (
+                      <>
+                        {/* 宽度线 - 图片底部 */}
+                        <div style={{ 
+                          position: 'absolute', 
+                          bottom: -24, 
+                          left: '50%', 
+                          transform: 'translateX(-50%)',
+                          borderTop: '1px solid #1890ff',
+                          padding: '4px 12px',
+                          background: '#fff',
+                          fontSize: 12,
+                          color: '#1890ff',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {imageContent.width} px
+                        </div>
+                        {/* 高度线 - 图片右侧 */}
+                        <div style={{ 
+                          position: 'absolute', 
+                          right: -24, 
+                          top: '50%', 
+                          transform: 'translateY(-50%)',
+                          borderLeft: '1px solid #1890ff',
+                          padding: '12px 4px',
+                          background: '#fff',
+                          fontSize: 12,
+                          color: '#1890ff',
+                          writingMode: 'vertical-rl'
+                        }}>
+                          {imageContent.height} px
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {/* 右侧：图片信息 */}
+                <div style={{ width: 200, background: '#fff', borderRadius: 4, padding: 16, border: '1px solid #e8e8e8' }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: 16, fontSize: 14 }}>图片信息</div>
+                  <div style={{ marginBottom: 12 }}>
+                    <div style={{ color: '#888', fontSize: 12, marginBottom: 4 }}>文件名</div>
+                    <div style={{ wordBreak: 'break-all' }}>{imageContent.name}</div>
+                  </div>
+                  {imageContent.width && imageContent.height && (
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 4 }}>尺寸</div>
+                      <div>{imageContent.width} × {imageContent.height} 像素</div>
+                    </div>
+                  )}
+                  {imageContent.modifiedAt && (
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 4 }}>修改时间</div>
+                      <div>{new Date(imageContent.modifiedAt).toLocaleString('zh-CN')}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </div>

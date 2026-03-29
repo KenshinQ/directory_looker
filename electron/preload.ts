@@ -51,6 +51,12 @@ interface SpreadsheetResult {
   error?: string
 }
 
+interface ImageResult {
+  success: boolean
+  dataUrl?: string
+  error?: string
+}
+
 interface ElectronAPI {
   selectDirectory: () => Promise<string | null>
   scanDirectory: (dirPath: string) => Promise<ScanResult>
@@ -60,6 +66,7 @@ interface ElectronAPI {
   forceReadTextFile: (filePath: string) => Promise<ReadFileResult>
   readSpreadsheetFile: (filePath: string) => Promise<SpreadsheetResult>
   readSpreadsheetSheet: (filePath: string, sheetName: string) => Promise<SpreadsheetResult>
+  readImageFile: (filePath: string) => Promise<ImageResult>
   deleteItem: (itemPath: string) => Promise<DeleteResult>
   onScanProgress: (callback: (progress: ProgressInfo) => void) => void
   removeScanProgressListener: () => void
@@ -74,6 +81,7 @@ const electronAPI: ElectronAPI = {
   forceReadTextFile: (filePath: string) => ipcRenderer.invoke('force-read-text-file', filePath),
   readSpreadsheetFile: (filePath: string) => ipcRenderer.invoke('read-spreadsheet-file', filePath),
   readSpreadsheetSheet: (filePath: string, sheetName: string) => ipcRenderer.invoke('read-spreadsheet-sheet', filePath, sheetName),
+  readImageFile: (filePath: string) => ipcRenderer.invoke('read-image-file', filePath),
   deleteItem: (itemPath: string) => ipcRenderer.invoke('delete-item', itemPath),
   onScanProgress: (callback) => {
     ipcRenderer.on('scan-progress', (_event, progress) => callback(progress))

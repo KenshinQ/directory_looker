@@ -738,3 +738,66 @@ ipcMain.handle('read-spreadsheet-sheet', async (_event, filePath: string, sheetN
     return { success: false, error: err.message || '解析文件失败' }
   }
 })
+
+// Image file extensions
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg', '.ico']
+
+// Read image file and return as data URL
+ipcMain.handle('read-image-file', async (_event, filePath: string) => {
+  try {
+    const ext = path.extname(filePath).toLowerCase()
+    const stats = fs.statSync(filePath)
+    
+    // Limit file size to 20MB
+    if (stats.size > 20 * 1024 * 1024) {
+      return { success: false, error: '图片过大（超过 20MB）' }
+    }
+    
+    // Check if it's a supported image file
+    if (!IMAGE_EXTENSIONS.includes(ext)) {
+      return { success: false, error: '不支持的图片格式' }
+    }
+    
+    // Read file and convert to base64 data URL
+    const buffer = fs.readFileSync(filePath)
+    const base64 = buffer.toString('base64')
+    
+    // Determine MIME type
+    let mimeType = 'image/png'
+    if (ext === '.jpg' || ext === '.jpeg') {
+      mimeType = 'image/jpeg'
+    } else if (ext === '.gif') {
+      mimeType = 'image/gif'
+    } else if (ext === '.bmp') {
+      mimeType = 'image/bmp'
+    } else if (ext === '.webp') {
+      mimeType = 'image/webp'
+    } else if (ext === '.svg') {
+      mimeType = 'image/svg+xml'
+    } else if (ext === '.ico') {
+      mimeType = 'image/x-icon'
+    }
+    
+    const dataUrl = `data:${mimeType};base64,${base64}`
+    
+    // Get image dimensions
+    let width: number | undefined
+    let height: number | undefined
+    
+    try {
+      // Use image-size package to get dimensions
+      const imageSize = require('image-size')
+      const dimensions = imageSize.imageSize(buffer)
+      width = dimensions.width
+      height = dimensions.height
+    } catch (dimErr) {
+      console.error('Error getting image dimensions:', dimErr)
+      // Continue without dimensions
+    }
+    
+    return { success: true, dataUrl, width, height }
+  } catch (err: any) {
+    console.error('Error reading image:', err)
+    return { success: false, error: err.message || '读取图片失败' }
+  }
+})
